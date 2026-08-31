@@ -1,0 +1,462 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  Activity,
+  AlertTriangle,
+  Archive,
+  ArrowDown,
+  ArrowLeft,
+  ArrowRight,
+  ArrowUp,
+  Camera,
+  Check,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  Circle,
+  Clock3,
+  Crosshair,
+  Download,
+  Expand,
+  Filter,
+  Focus,
+  Gauge,
+  Grid2X2,
+  HardDrive,
+  Info,
+  LayoutGrid,
+  List,
+  MapPin,
+  Maximize2,
+  Minus,
+  MoreHorizontal,
+  Move,
+  Pause,
+  Play,
+  Plus,
+  Radio,
+  RotateCcw,
+  Search,
+  Settings2,
+  SlidersHorizontal,
+  Square,
+  Target,
+  Wifi,
+  X,
+  ZoomIn,
+  ZoomOut,
+} from "lucide-react";
+import { toast } from "sonner";
+
+/**
+ * Watchfloor design reminder: warm graphite surfaces, smoke-blue infrastructure,
+ * signal-lime only for active/connected states, asymmetrical control-room layout.
+ */
+
+type CameraRecord = {
+  id: string;
+  name: string;
+  location: string;
+  zone: string;
+  status: "online" | "attention" | "offline";
+  fps: number;
+  resolution: string;
+  image: string;
+  accent: string;
+};
+
+const STREAM_SOURCE = "https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4";
+
+const INITIAL_CAMERAS: CameraRecord[] = [
+  {
+    id: "yard-01",
+    name: "Hofzufahrt",
+    location: "Nord · Stadtwerke",
+    zone: "NORD",
+    status: "online",
+    fps: 30,
+    resolution: "1080p",
+    image: "/manus-storage/watchfloor-yard-reference_3fce14a4.jpg",
+    accent: "#C7F36B",
+  },
+  {
+    id: "dock-02",
+    name: "Depot West",
+    location: "West · Tramdepot",
+    zone: "WEST",
+    status: "online",
+    fps: 25,
+    resolution: "4MP",
+    image: "/manus-storage/watchfloor-dock_6c86adc7.jpg",
+    accent: "#86A8BF",
+  },
+  {
+    id: "lobby-03",
+    name: "Eingangshalle",
+    location: "Mitte · Bibliothek",
+    zone: "MITTE",
+    status: "attention",
+    fps: 24,
+    resolution: "1080p",
+    image: "/manus-storage/watchfloor-lobby_02c0eb57.jpg",
+    accent: "#E0B668",
+  },
+  {
+    id: "roof-04",
+    name: "Dachzugang",
+    location: "Ost · Bürokomplex",
+    zone: "OST",
+    status: "online",
+    fps: 30,
+    resolution: "4MP",
+    image: "/manus-storage/watchfloor-rooftop_85073872.jpg",
+    accent: "#9EAC9A",
+  },
+];
+
+const defaultView = { x: 0, y: 0, zoom: 1 };
+
+function formatTime(totalSeconds: number) {
+  const seconds = Math.max(0, Math.floor(totalSeconds));
+  const minutes = Math.floor(seconds / 60).toString().padStart(2, "0");
+  const remainder = (seconds % 60).toString().padStart(2, "0");
+  return `${minutes}:${remainder}`;
+}
+
+function StatusDot({ status, pulse = false }: { status: CameraRecord["status"]; pulse?: boolean }) {
+  const color = status === "online" ? "bg-lime" : status === "attention" ? "bg-amber" : "bg-red";
+  return <span className={`status-dot ${color} ${pulse ? "status-dot-pulse" : ""}`} aria-label={status} />;
+}
+
+function SectionLabel({ children, icon: Icon }: { children: React.ReactNode; icon?: typeof Activity }) {
+  return (
+    <div className="section-label">
+      {Icon ? <Icon size={13} strokeWidth={2.2} /> : null}
+      <span>{children}</span>
+    </div>
+  );
+}
+
+function MiniButton({
+  label,
+  children,
+  onClick,
+  active = false,
+  disabled = false,
+  className = "",
+}: {
+  label: string;
+  children: React.ReactNode;
+  onClick?: () => void;
+  active?: boolean;
+  disabled?: boolean;
+  className?: string;
+}) {
+  return (
+    <button
+      type="button"
+      className={`icon-button ${active ? "icon-button-active" : ""} ${className}`}
+      onClick={onClick}
+      disabled={disabled}
+      aria-label={label}
+      title={label}
+    >
+      {children}
+    </button>
+  );
+}
+
+function Home() {
+  const [cameras, setCameras] = useState<CameraRecord[]>(() => {
+    try {
+      const saved = localStorage.getItem("watchfloor-cameras");
+      return saved ? JSON.parse(saved) : INITIAL_CAMERAS;
+    } catch {
+      return INITIAL_CAMERAS;
+    }
+  });
+  const [activeId, setActiveId] = useState("yard-01");
+  const [search, setSearch] = useState("");
+  const [filter, setFilter] = useState<"all" | CameraRecord["status"]>("all");
+  const [viewMode, setViewMode] = useState<"list" | "grid">("list");
+  const [isAddOpen, setIsAddOpen] = useState(false);
+  const [isEditOpen, setIsEditOpen] = useState(false);
+  const [newName, setNewName] = useState("");
+  const [newLocation, setNewLocation] = useState("");
+  const [clock, setClock] = useState(new Date());
+  const [ptz, setPtz] = useState(defaultView);
+  const [isPlaying, setIsPlaying] = useState(true);
+  const [isRecording, setIsRecording] = useState(true);
+  const [currentTime, setCurrentTime] = useState(36);
+  const [duration, setDuration] = useState(98);
+  const [inPoint, setInPoint] = useState(18);
+  const [outPoint, setOutPoint] = useState(74);
+  const [snapshotCount, setSnapshotCount] = useState(3);
+  const [lastAction, setLastAction] = useState("Stream verbunden");
+  const videoRef = useRef<HTMLVideoElement>(null);
+
+  const activeCamera = cameras.find((camera) => camera.id === activeId) ?? cameras[0];
+
+  const visibleCameras = useMemo(() => {
+    return cameras.filter((camera) => {
+      const matchesSearch = `${camera.name} ${camera.location} ${camera.zone}`.toLowerCase().includes(search.toLowerCase());
+      const matchesFilter = filter === "all" || camera.status === filter;
+      return matchesSearch && matchesFilter;
+    });
+  }, [cameras, filter, search]);
+
+  useEffect(() => {
+    localStorage.setItem("watchfloor-cameras", JSON.stringify(cameras));
+  }, [cameras]);
+
+  useEffect(() => {
+    const interval = window.setInterval(() => setClock(new Date()), 1000);
+    return () => window.clearInterval(interval);
+  }, []);
+
+  useEffect(() => {
+    setPtz(defaultView);
+    setCurrentTime(36);
+    setIsPlaying(true);
+    setLastAction(`${activeCamera?.name ?? "Kamera"} übernommen`);
+  }, [activeId]);
+
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video) return;
+    if (isPlaying) {
+      video.play().catch(() => undefined);
+    } else {
+      video.pause();
+    }
+  }, [isPlaying, activeId]);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      if (isPlaying) {
+        setCurrentTime((time) => (time >= duration ? 0 : time + 1));
+      }
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [duration, isPlaying]);
+
+  const updatePtz = (key: "x" | "y" | "zoom", delta: number) => {
+    setPtz((current) => {
+      const next = { ...current, [key]: current[key] + delta };
+      if (key === "x") next.x = Math.max(-18, Math.min(18, next.x));
+      if (key === "y") next.y = Math.max(-12, Math.min(12, next.y));
+      if (key === "zoom") next.zoom = Math.max(1, Math.min(4, next.zoom));
+      return next;
+    });
+    setLastAction(key === "zoom" ? `Zoom ${Math.max(1, Math.min(4, ptz.zoom + delta)).toFixed(1)}×` : "PTZ-Position aktualisiert");
+  };
+
+  const resetCamera = () => {
+    setPtz(defaultView);
+    setLastAction("Kameraposition zurückgesetzt");
+    toast.success("Kamera auf Referenzposition gesetzt");
+  };
+
+  const selectCamera = (camera: CameraRecord) => {
+    setActiveId(camera.id);
+    setIsEditOpen(false);
+  };
+
+  const addCamera = () => {
+    if (!newName.trim() || !newLocation.trim()) {
+      toast.error("Name und Standort werden benötigt");
+      return;
+    }
+    const id = `custom-${Date.now()}`;
+    const newCamera: CameraRecord = {
+      id,
+      name: newName.trim(),
+      location: newLocation.trim(),
+      zone: "NEU",
+      status: "online",
+      fps: 25,
+      resolution: "1080p",
+      image: [
+        "/manus-storage/watchfloor-dock_6c86adc7.jpg",
+        "/manus-storage/watchfloor-lobby_02c0eb57.jpg",
+        "/manus-storage/watchfloor-rooftop_85073872.jpg",
+        "/manus-storage/watchfloor-yard-reference_3fce14a4.jpg",
+      ][cameras.length % 4],
+      accent: "#C7F36B",
+    };
+    setCameras((current) => [...current, newCamera]);
+    setActiveId(id);
+    setNewName("");
+    setNewLocation("");
+    setIsAddOpen(false);
+    toast.success(`${newCamera.name} wurde zur Leitstelle hinzugefügt`);
+  };
+
+  const saveCameraEdit = () => {
+    if (!activeCamera) return;
+    setCameras((current) => current.map((camera) => camera.id === activeCamera.id ? { ...camera, name: newName || camera.name, location: newLocation || camera.location } : camera));
+    setIsEditOpen(false);
+    setLastAction("Kameradaten gespeichert");
+    toast.success("Kameradaten aktualisiert");
+  };
+
+  const captureSnapshot = () => {
+    setSnapshotCount((count) => count + 1);
+    setLastAction(`Screenshot ${String(snapshotCount + 1).padStart(2, "0")} gespeichert`);
+    toast.success("Screenshot im Archiv gespeichert");
+  };
+
+  const togglePlayback = () => {
+    setIsPlaying((playing) => !playing);
+    setLastAction(isPlaying ? "Wiedergabe pausiert" : "Wiedergabe fortgesetzt");
+  };
+
+  const handleVideoTime = (event: React.SyntheticEvent<HTMLVideoElement>) => {
+    const target = event.currentTarget;
+    if (Number.isFinite(target.duration) && target.duration > 0) setDuration(target.duration);
+    setCurrentTime(target.currentTime);
+  };
+
+  const scrub = (value: number) => {
+    setCurrentTime(value);
+    if (videoRef.current) videoRef.current.currentTime = value;
+  };
+
+  const clipLength = Math.max(0, outPoint - inPoint);
+
+  return (
+    <main className="watchfloor-shell">
+      <header className="topbar">
+        <div className="brand-lockup">
+          <div className="brand-mark" aria-hidden="true">
+            <img src="/manus-storage/watchfloor-mark_5eecd4d8.png" alt="" />
+          </div>
+          <div>
+            <div className="brand-name">WATCHFLOOR</div>
+            <div className="brand-subline">CONTROL ROOM / 01</div>
+          </div>
+        </div>
+        <div className="topbar-meta">
+          <div className="connection-state"><span className="live-indicator" />SYSTEM NOMINAL</div>
+          <div className="topbar-divider" />
+          <div className="operator-block"><span>OPERATOR</span><strong>PK</strong></div>
+          <button type="button" className="topbar-icon" aria-label="Einstellungen" title="Einstellungen" onClick={() => toast.info("Einstellungen sind für die nächste Version vorgemerkt") }><Settings2 size={17} /></button>
+        </div>
+      </header>
+
+      <div className="workspace">
+        <aside className="camera-rail">
+          <div className="rail-heading">
+            <div>
+              <SectionLabel icon={LayoutGrid}>CAMERAS</SectionLabel>
+              <div className="rail-count"><strong>{cameras.length.toString().padStart(2, "0")}</strong><span>REGISTERED</span></div>
+            </div>
+            <MiniButton label="Kamera hinzufügen" onClick={() => setIsAddOpen(true)}><Plus size={16} /></MiniButton>
+          </div>
+
+          <div className="camera-tools">
+            <label className="search-field">
+              <Search size={14} />
+              <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Kamera suchen" aria-label="Kamera suchen" />
+              <kbd>/</kbd>
+            </label>
+            <div className="filter-row">
+              <button type="button" className={`filter-trigger ${filter !== "all" ? "filter-trigger-active" : ""}`} onClick={() => setFilter(filter === "all" ? "online" : filter === "online" ? "attention" : "all")}>
+                <Filter size={12} /> {filter === "all" ? "Alle" : filter === "online" ? "Online" : "Hinweis"}<ChevronDown size={12} />
+              </button>
+              <div className="view-toggle" aria-label="Ansicht wählen">
+                <button type="button" className={viewMode === "list" ? "view-toggle-active" : ""} onClick={() => setViewMode("list")} aria-label="Listenansicht"><List size={14} /></button>
+                <button type="button" className={viewMode === "grid" ? "view-toggle-active" : ""} onClick={() => setViewMode("grid")} aria-label="Rasteransicht"><Grid2X2 size={14} /></button>
+              </div>
+            </div>
+          </div>
+
+          <div className={`camera-list ${viewMode === "grid" ? "camera-list-grid" : ""}`}>
+            {visibleCameras.map((camera, index) => (
+              <button type="button" key={camera.id} className={`camera-item ${camera.id === activeId ? "camera-item-active" : ""}`} onClick={() => selectCamera(camera)}>
+                <div className="camera-thumbnail" style={{ backgroundImage: `url(${camera.image})` }}>
+                  <div className="thumbnail-scanline" />
+                  <span className={`camera-index ${camera.id === activeId ? "camera-index-active" : ""}`}>{String(index + 1).padStart(2, "0")}</span>
+                  <span className="thumbnail-live"><StatusDot status={camera.status} pulse={camera.status === "online"} /> LIVE</span>
+                </div>
+                <div className="camera-item-info">
+                  <div className="camera-item-title"><span>{camera.name}</span><ChevronRight size={14} /></div>
+                  <div className="camera-item-location"><MapPin size={11} />{camera.location}</div>
+                  <div className="camera-item-meta"><span>{camera.resolution}</span><span>{camera.fps} FPS</span><span className={`item-state item-state-${camera.status}`}>{camera.status === "online" ? "OK" : "CHECK"}</span></div>
+                </div>
+              </button>
+            ))}
+            {visibleCameras.length === 0 ? <div className="empty-cameras"><Search size={18} /><span>Keine Kamera gefunden</span></div> : null}
+          </div>
+
+          <button type="button" className="add-camera-button" onClick={() => setIsAddOpen(true)}><Plus size={15} /><span>Neue Kamera registrieren</span></button>
+
+          <div className="rail-footer">
+            <div className="storage-meter"><div className="storage-heading"><span><HardDrive size={13} /> LOCAL ARCHIVE</span><strong>68%</strong></div><div className="meter-track"><span style={{ width: "68%" }} /></div><div className="storage-foot"><span>21.6 GB / 32 GB</span><span>7 DAYS</span></div></div>
+            <div className="rail-footer-row"><span>Last sync</span><strong>00:42 ago</strong></div>
+          </div>
+        </aside>
+
+        <section className="main-stage">
+          <div className="stage-heading">
+            <div className="stage-heading-left">
+              <div className="eyebrow"><span>LIVE MONITOR</span><span className="eyebrow-slash">/</span><span>CAM-{activeCamera?.id.slice(-2) ?? "01"}</span></div>
+              <h1>{activeCamera?.name ?? "Kamera"}</h1>
+              <div className="location-line"><MapPin size={13} />{activeCamera?.location}<span className="location-separator">•</span><span className="status-copy"><StatusDot status={activeCamera?.status ?? "online"} pulse />{activeCamera?.status === "online" ? "Signal stable" : "Attention required"}</span></div>
+            </div>
+            <div className="stage-actions">
+              <div className="timestamp-block"><span>LOCAL TIME</span><strong>{clock.toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" })}</strong><small>{clock.toLocaleDateString("de-DE", { day: "2-digit", month: "short", year: "numeric" }).toUpperCase()}</small></div>
+              <MiniButton label="Weitere Optionen" onClick={() => toast.info("Weitere Kameraaktionen folgen im Archiv-Modul")}><MoreHorizontal size={17} /></MiniButton>
+              <MiniButton label="Vollbild" onClick={() => document.documentElement.requestFullscreen?.()}><Maximize2 size={16} /></MiniButton>
+            </div>
+          </div>
+
+          <div className="monitor-frame">
+            <div className="monitor-topbar"><div className="monitor-title"><span className="monitor-rec-dot"><Circle size={8} fill="currentColor" /></span>{isRecording ? "REC" : "STANDBY"}<span className="monitor-divider" />{activeCamera?.id.toUpperCase()}<span className="monitor-divider" />H.264 / {activeCamera?.fps} FPS</div><div className="monitor-top-right"><span>NO AUDIO</span><span className="monitor-divider" /><span>1080 × 1920</span></div></div>
+            <div className="video-stage" style={{ "--camera-accent": activeCamera?.accent ?? "#C7F36B" } as React.CSSProperties}>
+              <div className="video-grid-overlay" />
+              <img className="camera-image" src={activeCamera?.image} alt={`${activeCamera?.name} Überwachungsansicht`} style={{ transform: `scale(${ptz.zoom}) translate(${ptz.x}%, ${ptz.y}%)` }} />
+              <video ref={videoRef} className="camera-video" src={STREAM_SOURCE} poster={activeCamera?.image} muted playsInline loop aria-label="Simulierter Videostream" />
+              <div className="video-vignette" />
+              <div className="video-readout video-readout-top"><span>CAM-{activeCamera?.id.slice(-2) ?? "01"}</span><span>{clock.toLocaleDateString("de-DE")} {clock.toLocaleTimeString("de-DE")}</span></div>
+              <div className="video-readout video-readout-bottom"><span>WFLR / SECURE FEED</span><span>{ptz.zoom.toFixed(1)}×</span></div>
+              <div className="crosshair" aria-hidden="true"><span /><span /><i /></div>
+              <div className="focus-guard"><Focus size={13} /><span>PTZ LINK ACTIVE</span></div>
+              {!isPlaying ? <div className="paused-overlay"><Pause size={21} /><span>STREAM PAUSED</span></div> : null}
+              <div className="monitor-corner monitor-corner-tl" /><div className="monitor-corner monitor-corner-tr" /><div className="monitor-corner monitor-corner-bl" /><div className="monitor-corner monitor-corner-br" />
+            </div>
+            <div className="monitor-footer"><div className="monitor-footer-left"><span className="footer-key"><Clock3 size={12} /> 31 AUG 2026</span><span className="footer-key"><Gauge size={12} /> {activeCamera?.fps} FPS</span><span className="footer-key"><Wifi size={12} /> 18.4 Mbps</span></div><div className="monitor-footer-right"><span className="signal-bars"><i /><i /><i /><i /></span><span>98% SIGNAL</span></div></div>
+          </div>
+
+          <div className="timeline-panel">
+            <div className="timeline-heading"><SectionLabel icon={Archive}>REVIEW TIMELINE</SectionLabel><div className="timeline-date"><ChevronLeft size={14} /><strong>31 AUG 2026</strong><ChevronRight size={14} /></div><div className="timeline-heading-actions"><button type="button" onClick={() => setCurrentTime(Math.max(0, currentTime - 10))}>−10s</button><button type="button" onClick={() => setCurrentTime(Math.min(duration, currentTime + 10))}>+10s</button></div></div>
+            <div className="timeline-ruler"><span>00:00</span><span>00:30</span><span>01:00</span><span>01:30</span><span>02:00</span></div>
+            <div className="timeline-track-wrap"><div className="timeline-markers"><i style={{ left: "18%" }} /><i style={{ left: "39%" }} /><i style={{ left: "71%" }} /><i style={{ left: "84%" }} /></div><input className="timeline-range" type="range" min="0" max={duration} step="1" value={currentTime} onChange={(event) => scrub(Number(event.target.value))} aria-label="Videoposition" /><div className="timeline-progress" style={{ width: `${(currentTime / duration) * 100}%` }} /><div className="timeline-thumb" style={{ left: `${(currentTime / duration) * 100}%` }} /></div>
+            <div className="timeline-controls"><div className="play-controls"><MiniButton label="Zum Anfang" onClick={() => scrub(0)}><RotateCcw size={14} /></MiniButton><button type="button" className="play-button" onClick={togglePlayback}>{isPlaying ? <Pause size={16} fill="currentColor" /> : <Play size={16} fill="currentColor" />}</button><MiniButton label="Zum Ende" onClick={() => scrub(duration)}><Expand size={14} /></MiniButton><span className="timecode"><strong>{formatTime(currentTime)}</strong> / {formatTime(duration)}</span></div><div className="timeline-status"><span className="marker-key"><i className="marker-dot marker-dot-lime" />ACTIVITY</span><span className="marker-key"><i className="marker-dot marker-dot-amber" />MARKER</span><span>PLAYBACK · 1×</span></div></div>
+          </div>
+        </section>
+
+        <aside className="control-rack">
+          <div className="rack-header"><div><SectionLabel icon={SlidersHorizontal}>OPERATOR RACK</SectionLabel><div className="rack-title">Camera control</div></div><span className="rack-code">PTZ–{activeCamera?.id.slice(-2)}</span></div>
+
+          <section className="rack-section ptz-section"><div className="rack-section-heading"><span>PTZ ORIENTATION</span><span className="mono-value">X {ptz.x > 0 ? "+" : ""}{ptz.x}° · Y {ptz.y > 0 ? "+" : ""}{ptz.y}°</span></div><div className="ptz-pad"><div className="ptz-ring" /><button type="button" className="ptz-control ptz-up" onClick={() => updatePtz("y", -3)} aria-label="Tilt nach oben"><ArrowUp size={17} /></button><button type="button" className="ptz-control ptz-right" onClick={() => updatePtz("x", 3)} aria-label="Pan nach rechts"><ArrowRight size={17} /></button><button type="button" className="ptz-control ptz-down" onClick={() => updatePtz("y", 3)} aria-label="Tilt nach unten"><ArrowDown size={17} /></button><button type="button" className="ptz-control ptz-left" onClick={() => updatePtz("x", -3)} aria-label="Pan nach links"><ArrowLeft size={17} /></button><button type="button" className="ptz-center" onClick={resetCamera} aria-label="Position zurücksetzen"><Crosshair size={16} /></button></div><div className="ptz-key-hint"><span><Move size={12} /> Drag to aim</span><kbd>W A S D</kbd></div></section>
+
+          <section className="rack-section zoom-section"><div className="rack-section-heading"><span>OPTICAL ZOOM</span><strong className="zoom-value">{ptz.zoom.toFixed(1)}×</strong></div><div className="zoom-control"><MiniButton label="Zoom out" onClick={() => updatePtz("zoom", -0.5)} disabled={ptz.zoom <= 1}><ZoomOut size={15} /></MiniButton><input type="range" min="1" max="4" step="0.5" value={ptz.zoom} onChange={(event) => setPtz((current) => ({ ...current, zoom: Number(event.target.value) }))} aria-label="Zoomstufe" /><MiniButton label="Zoom in" onClick={() => updatePtz("zoom", 0.5)} disabled={ptz.zoom >= 4}><ZoomIn size={15} /></MiniButton></div><div className="zoom-scale"><span>1×</span><span>2×</span><span>3×</span><span>4×</span></div></section>
+
+          <section className="rack-section record-section"><div className="rack-section-heading"><span>STREAM STATE</span><span className={`state-badge ${isRecording ? "state-badge-live" : ""}`}><span />{isRecording ? "RECORDING" : "STANDBY"}</span></div><div className="record-controls"><button type="button" className={`record-toggle ${isRecording ? "record-toggle-active" : ""}`} onClick={() => { setIsRecording((recording) => !recording); setLastAction(isRecording ? "Aufnahme gestoppt" : "Aufnahme gestartet"); }}><span className="record-toggle-dot" />{isRecording ? "Stop recording" : "Start recording"}</button><span className="record-duration">00:24:18</span></div></section>
+
+          <section className="rack-section clip-section"><div className="rack-section-heading"><span>CLIP EDITOR</span><button type="button" className="text-action" onClick={() => { setInPoint(0); setOutPoint(duration); toast.info("Clip-Markierungen zurückgesetzt"); }}>RESET</button></div><div className="clip-range"><div className="clip-range-fill" style={{ left: `${(inPoint / duration) * 100}%`, right: `${100 - (outPoint / duration) * 100}%` }} /><span className="clip-handle clip-handle-left" style={{ left: `${(inPoint / duration) * 100}%` }} /><span className="clip-handle clip-handle-right" style={{ left: `${(outPoint / duration) * 100}%` }} /><input type="range" min="0" max={duration - 1} value={inPoint} onChange={(event) => setInPoint(Math.min(Number(event.target.value), outPoint - 1))} aria-label="Clip Anfang" /><input type="range" min="1" max={duration} value={outPoint} onChange={(event) => setOutPoint(Math.max(Number(event.target.value), inPoint + 1))} aria-label="Clip Ende" /></div><div className="clip-times"><div><span>IN</span><strong>{formatTime(inPoint)}</strong></div><div className="clip-duration"><span>DURATION</span><strong>{formatTime(clipLength)}</strong></div><div className="clip-time-out"><span>OUT</span><strong>{formatTime(outPoint)}</strong></div></div><button type="button" className="export-button" onClick={() => { setLastAction(`Clip ${formatTime(clipLength)} exportbereit`); toast.success("Clip für Export vorbereitet"); }}><Download size={14} /> Export clip <span>⌘ E</span></button></section>
+
+          <section className="rack-section details-section"><div className="rack-section-heading"><span>CAMERA DETAILS</span><button type="button" className="text-action" onClick={() => { setNewName(activeCamera?.name ?? ""); setNewLocation(activeCamera?.location ?? ""); setIsEditOpen((open) => !open); }}>EDIT</button></div>{isEditOpen ? <div className="edit-fields"><input value={newName} onChange={(event) => setNewName(event.target.value)} aria-label="Kameraname" placeholder="Kameraname" /><input value={newLocation} onChange={(event) => setNewLocation(event.target.value)} aria-label="Standort" placeholder="Standort" /><button type="button" onClick={saveCameraEdit}><Check size={13} /> Save changes</button></div> : <div className="detail-grid"><div><span>CAMERA ID</span><strong>{activeCamera?.id.toUpperCase()}</strong></div><div><span>RESOLUTION</span><strong>{activeCamera?.resolution}</strong></div><div><span>LATENCY</span><strong>84 ms</strong></div><div><span>STORAGE</span><strong>7 DAYS</strong></div></div>}</section>
+
+          <div className="rack-bottom-actions"><button type="button" onClick={captureSnapshot}><Camera size={15} /><span>Screenshot</span><kbd>⌘ S</kbd></button><button type="button" onClick={() => toast.info("Kamera ist bereits mit dem Leitstellenarchiv verknüpft")}><Info size={15} /><span>Feed details</span><ChevronRight size={14} /></button></div>
+        </aside>
+      </div>
+
+      <footer className="statusbar"><div className="statusbar-left"><span><Radio size={12} /> ACTIVE SESSION</span><i /><span>{cameras.filter((camera) => camera.status === "online").length} OF {cameras.length} CAMERAS ONLINE</span><i /><span>LOCAL STORAGE ENABLED</span></div><div className="statusbar-right"><span className="last-action"><Activity size={12} />{lastAction}</span><span>BUILD 0.8.4</span></div></footer>
+
+      {isAddOpen ? <div className="modal-backdrop" role="presentation" onMouseDown={() => setIsAddOpen(false)}><div className="modal-panel" role="dialog" aria-modal="true" aria-labelledby="add-camera-title" onMouseDown={(event) => event.stopPropagation()}><div className="modal-header"><div><SectionLabel icon={Plus}>CAMERA REGISTRY</SectionLabel><h2 id="add-camera-title">Neue Kamera registrieren</h2><p>Füge einen weiteren Ort zur lokalen Leitstelle hinzu.</p></div><MiniButton label="Dialog schließen" onClick={() => setIsAddOpen(false)}><X size={16} /></MiniButton></div><div className="modal-form"><label><span>Kameraname</span><input autoFocus value={newName} onChange={(event) => setNewName(event.target.value)} placeholder="z. B. Tiefgarage Nord" /></label><label><span>Standort / Bereich</span><input value={newLocation} onChange={(event) => setNewLocation(event.target.value)} placeholder="z. B. Nord · Parkhaus" /></label></div><div className="modal-footer"><button type="button" className="secondary-button" onClick={() => setIsAddOpen(false)}>Abbrechen</button><button type="button" className="primary-button" onClick={addCamera}><Plus size={15} /> Kamera registrieren</button></div></div></div> : null}
+    </main>
+  );
+}
+
+export default Home;
