@@ -75,7 +75,7 @@ const INITIAL_CAMERAS: CameraRecord[] = [
     status: "online",
     fps: 30,
     resolution: "1080p",
-    image: "/manus-storage/watchfloor-yard-reference_3fce14a4.jpg",
+    image: "/cameras/yard.svg",
     accent: "#C7F36B",
   },
   {
@@ -86,7 +86,7 @@ const INITIAL_CAMERAS: CameraRecord[] = [
     status: "online",
     fps: 25,
     resolution: "4MP",
-    image: "/manus-storage/watchfloor-dock_6c86adc7.jpg",
+    image: "/cameras/depot.svg",
     accent: "#86A8BF",
   },
   {
@@ -97,7 +97,7 @@ const INITIAL_CAMERAS: CameraRecord[] = [
     status: "attention",
     fps: 24,
     resolution: "1080p",
-    image: "/manus-storage/watchfloor-lobby_02c0eb57.jpg",
+    image: "/cameras/lobby.svg",
     accent: "#E0B668",
   },
   {
@@ -108,10 +108,16 @@ const INITIAL_CAMERAS: CameraRecord[] = [
     status: "online",
     fps: 30,
     resolution: "4MP",
-    image: "/manus-storage/watchfloor-rooftop_85073872.jpg",
+    image: "/cameras/roof.svg",
     accent: "#9EAC9A",
   },
 ];
+
+// Cameras saved before the images moved into the repo still point to the old storage paths.
+function migrateImage(camera: CameraRecord, index: number): CameraRecord {
+  if (!camera.image.startsWith("/manus-storage/")) return camera;
+  return { ...camera, image: INITIAL_CAMERAS[index % INITIAL_CAMERAS.length].image };
+}
 
 const defaultView = { x: 0, y: 0, zoom: 1 };
 
@@ -169,7 +175,7 @@ function Home() {
   const [cameras, setCameras] = useState<CameraRecord[]>(() => {
     try {
       const saved = localStorage.getItem("watchfloor-cameras");
-      return saved ? JSON.parse(saved) : INITIAL_CAMERAS;
+      return saved ? (JSON.parse(saved) as CameraRecord[]).map(migrateImage) : INITIAL_CAMERAS;
     } catch {
       return INITIAL_CAMERAS;
     }
@@ -276,10 +282,10 @@ function Home() {
       fps: 25,
       resolution: "1080p",
       image: [
-        "/manus-storage/watchfloor-dock_6c86adc7.jpg",
-        "/manus-storage/watchfloor-lobby_02c0eb57.jpg",
-        "/manus-storage/watchfloor-rooftop_85073872.jpg",
-        "/manus-storage/watchfloor-yard-reference_3fce14a4.jpg",
+        "/cameras/depot.svg",
+        "/cameras/lobby.svg",
+        "/cameras/roof.svg",
+        "/cameras/yard.svg",
       ][cameras.length % 4],
       accent: "#C7F36B",
     };
@@ -328,7 +334,7 @@ function Home() {
       <header className="topbar">
         <div className="brand-lockup">
           <div className="brand-mark" aria-hidden="true">
-            <img src="/manus-storage/watchfloor-mark_5eecd4d8.png" alt="" />
+            <img src="/logo.svg" alt="" />
           </div>
           <div>
             <div className="brand-name">WATCHFLOOR</div>
