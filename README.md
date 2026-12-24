@@ -28,10 +28,10 @@ You need [Node.js](https://nodejs.org) and [pnpm](https://pnpm.io).
 git clone https://github.com/Finn-paulsen/cctv.git
 cd cctv
 pnpm install
-pnpm dev --host localhost
+pnpm dev
 ```
 
-Then open the address shown in the terminal. Without `--host localhost`, the development server is also reachable from other devices on your network.
+Then open the address shown in the terminal.
 
 ## Built with
 
