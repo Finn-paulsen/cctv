@@ -66,6 +66,10 @@ type CameraRecord = {
 
 const STREAM_SOURCE = "https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4";
 
+// Length of the simulated recording in seconds and how many days the archive keeps.
+const duration = 98;
+const ARCHIVE_DAYS = 7;
+
 const INITIAL_CAMERAS: CameraRecord[] = [
   {
     id: "yard-01",
@@ -193,7 +197,7 @@ function Home() {
   const [isPlaying, setIsPlaying] = useState(true);
   const [isRecording, setIsRecording] = useState(true);
   const [currentTime, setCurrentTime] = useState(36);
-  const [duration, setDuration] = useState(98);
+  const [daysBack, setDaysBack] = useState(0);
   const [inPoint, setInPoint] = useState(18);
   const [outPoint, setOutPoint] = useState(74);
   const [snapshotCount, setSnapshotCount] = useState(3);
@@ -243,7 +247,7 @@ function Home() {
       }
     }, 1000);
     return () => window.clearInterval(timer);
-  }, [duration, isPlaying]);
+  }, [isPlaying]);
 
   const updatePtz = (key: "x" | "y" | "zoom", delta: number) => {
     setPtz((current) => {
@@ -316,15 +320,19 @@ function Home() {
     setLastAction(isPlaying ? "Wiedergabe pausiert" : "Wiedergabe fortgesetzt");
   };
 
-  const handleVideoTime = (event: React.SyntheticEvent<HTMLVideoElement>) => {
-    const target = event.currentTarget;
-    if (Number.isFinite(target.duration) && target.duration > 0) setDuration(target.duration);
-    setCurrentTime(target.currentTime);
-  };
-
   const scrub = (value: number) => {
     setCurrentTime(value);
     if (videoRef.current) videoRef.current.currentTime = value;
+  };
+
+  const reviewDate = new Date(clock);
+  reviewDate.setDate(reviewDate.getDate() - daysBack);
+  const reviewDateLabel = reviewDate.toLocaleDateString("de-DE", { day: "2-digit", month: "short", year: "numeric" }).toUpperCase();
+
+  const changeDay = (next: number) => {
+    setDaysBack(next);
+    scrub(0);
+    setLastAction(next === 0 ? "Aufzeichnung von heute" : `Aufzeichnung von vor ${next} ${next === 1 ? "Tag" : "Tagen"}`);
   };
 
   const clipLength = Math.max(0, outPoint - inPoint);
@@ -430,12 +438,12 @@ function Home() {
               {!isPlaying ? <div className="paused-overlay"><Pause size={21} /><span>STREAM PAUSED</span></div> : null}
               <div className="monitor-corner monitor-corner-tl" /><div className="monitor-corner monitor-corner-tr" /><div className="monitor-corner monitor-corner-bl" /><div className="monitor-corner monitor-corner-br" />
             </div>
-            <div className="monitor-footer"><div className="monitor-footer-left"><span className="footer-key"><Clock3 size={12} /> 31 AUG 2026</span><span className="footer-key"><Gauge size={12} /> {activeCamera?.fps} FPS</span><span className="footer-key"><Wifi size={12} /> 18.4 Mbps</span></div><div className="monitor-footer-right"><span className="signal-bars"><i /><i /><i /><i /></span><span>98% SIGNAL</span></div></div>
+            <div className="monitor-footer"><div className="monitor-footer-left"><span className="footer-key"><Clock3 size={12} /> {reviewDateLabel}</span><span className="footer-key"><Gauge size={12} /> {activeCamera?.fps} FPS</span><span className="footer-key"><Wifi size={12} /> 18.4 Mbps</span></div><div className="monitor-footer-right"><span className="signal-bars"><i /><i /><i /><i /></span><span>98% SIGNAL</span></div></div>
           </div>
 
           <div className="timeline-panel">
-            <div className="timeline-heading"><SectionLabel icon={Archive}>REVIEW TIMELINE</SectionLabel><div className="timeline-date"><ChevronLeft size={14} /><strong>31 AUG 2026</strong><ChevronRight size={14} /></div><div className="timeline-heading-actions"><button type="button" onClick={() => setCurrentTime(Math.max(0, currentTime - 10))}>−10s</button><button type="button" onClick={() => setCurrentTime(Math.min(duration, currentTime + 10))}>+10s</button></div></div>
-            <div className="timeline-ruler"><span>00:00</span><span>00:30</span><span>01:00</span><span>01:30</span><span>02:00</span></div>
+            <div className="timeline-heading"><SectionLabel icon={Archive}>REVIEW TIMELINE</SectionLabel><div className="timeline-date"><button type="button" aria-label="Vorheriger Tag" title="Vorheriger Tag" disabled={daysBack >= ARCHIVE_DAYS - 1} onClick={() => changeDay(daysBack + 1)}><ChevronLeft size={14} /></button><strong>{reviewDateLabel}</strong><button type="button" aria-label="Nächster Tag" title="Nächster Tag" disabled={daysBack === 0} onClick={() => changeDay(daysBack - 1)}><ChevronRight size={14} /></button></div><div className="timeline-heading-actions"><button type="button" onClick={() => setCurrentTime(Math.max(0, currentTime - 10))}>−10s</button><button type="button" onClick={() => setCurrentTime(Math.min(duration, currentTime + 10))}>+10s</button></div></div>
+            <div className="timeline-ruler">{[0, 0.25, 0.5, 0.75, 1].map((part) => <span key={part}>{formatTime(duration * part)}</span>)}</div>
             <div className="timeline-track-wrap"><div className="timeline-markers"><i style={{ left: "18%" }} /><i style={{ left: "39%" }} /><i style={{ left: "71%" }} /><i style={{ left: "84%" }} /></div><input className="timeline-range" type="range" min="0" max={duration} step="1" value={currentTime} onChange={(event) => scrub(Number(event.target.value))} aria-label="Videoposition" /><div className="timeline-progress" style={{ width: `${(currentTime / duration) * 100}%` }} /><div className="timeline-thumb" style={{ left: `${(currentTime / duration) * 100}%` }} /></div>
             <div className="timeline-controls"><div className="play-controls"><MiniButton label="Zum Anfang" onClick={() => scrub(0)}><RotateCcw size={14} /></MiniButton><button type="button" className="play-button" onClick={togglePlayback}>{isPlaying ? <Pause size={16} fill="currentColor" /> : <Play size={16} fill="currentColor" />}</button><MiniButton label="Zum Ende" onClick={() => scrub(duration)}><Expand size={14} /></MiniButton><span className="timecode"><strong>{formatTime(currentTime)}</strong> / {formatTime(duration)}</span></div><div className="timeline-status"><span className="marker-key"><i className="marker-dot marker-dot-lime" />ACTIVITY</span><span className="marker-key"><i className="marker-dot marker-dot-amber" />MARKER</span><span>PLAYBACK · 1×</span></div></div>
           </div>
