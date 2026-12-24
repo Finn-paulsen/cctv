@@ -28,7 +28,6 @@ import {
   MapPin,
   Maximize2,
   Minus,
-  MoreHorizontal,
   Move,
   Pause,
   Play,
@@ -36,7 +35,6 @@ import {
   Radio,
   RotateCcw,
   Search,
-  Settings2,
   SlidersHorizontal,
   Square,
   Target,
@@ -123,6 +121,50 @@ function migrateImage(camera: CameraRecord, index: number): CameraRecord {
   return { ...camera, image: INITIAL_CAMERAS[index % INITIAL_CAMERAS.length].image };
 }
 
+const isMac = /Mac|iPhone|iPad/.test(navigator.userAgent);
+const MOD_KEY = isMac ? "⌘" : "Ctrl";
+
+function download(blob: Blob, name: string) {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = name;
+  link.click();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+// 2026-12-24_14-05-09
+function fileStamp(date: Date) {
+  const two = (value: number) => String(value).padStart(2, "0");
+  return `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())}_${two(date.getHours())}-${two(date.getMinutes())}-${two(date.getSeconds())}`;
+}
+
+// Draws the scene the way the monitor shows it: same pan, tilt and zoom.
+async function renderSnapshot(camera: CameraRecord, view: { x: number; y: number; zoom: number }, now: Date) {
+  const image = new Image();
+  image.src = camera.image;
+  await image.decode();
+  const canvas = document.createElement("canvas");
+  canvas.width = 1280;
+  canvas.height = 720;
+  const context = canvas.getContext("2d");
+  if (!context) throw new Error("Canvas not available");
+  context.save();
+  context.translate(canvas.width / 2, canvas.height / 2);
+  context.scale(view.zoom, view.zoom);
+  context.translate((view.x / 100) * canvas.width, (view.y / 100) * canvas.height);
+  context.drawImage(image, -canvas.width / 2, -canvas.height / 2, canvas.width, canvas.height);
+  context.restore();
+  context.font = "20px monospace";
+  context.fillStyle = "rgba(0, 0, 0, .55)";
+  context.fillRect(0, 676, canvas.width, 44);
+  context.fillStyle = "#e8efe6";
+  context.fillText(`${camera.name} / ${camera.location}`, 20, 705);
+  const stamp = `${now.toLocaleString("de-DE")}  ${view.zoom.toFixed(1)}x`;
+  context.fillText(stamp, canvas.width - 20 - context.measureText(stamp).width, 705);
+  return new Promise<Blob>((resolve, reject) => canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error("No image"))), "image/png"));
+}
+
 const defaultView = { x: 0, y: 0, zoom: 1 };
 
 function formatTime(totalSeconds: number) {
@@ -200,9 +242,9 @@ function Home() {
   const [daysBack, setDaysBack] = useState(0);
   const [inPoint, setInPoint] = useState(18);
   const [outPoint, setOutPoint] = useState(74);
-  const [snapshotCount, setSnapshotCount] = useState(3);
   const [lastAction, setLastAction] = useState("Stream verbunden");
   const videoRef = useRef<HTMLVideoElement>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
 
   const activeCamera = cameras.find((camera) => camera.id === activeId) ?? cameras[0];
 
@@ -309,11 +351,53 @@ function Home() {
     toast.success("Kameradaten aktualisiert");
   };
 
-  const captureSnapshot = () => {
-    setSnapshotCount((count) => count + 1);
-    setLastAction(`Screenshot ${String(snapshotCount + 1).padStart(2, "0")} gespeichert`);
-    toast.success("Screenshot im Archiv gespeichert");
+  const captureSnapshot = async () => {
+    if (!activeCamera) return;
+    const now = new Date();
+    try {
+      download(await renderSnapshot(activeCamera, ptz, now), `${activeCamera.id}_${fileStamp(now)}.png`);
+      setLastAction("Screenshot gespeichert");
+      toast.success("Screenshot als PNG gespeichert");
+    } catch {
+      toast.error("Screenshot konnte nicht erstellt werden");
+    }
   };
+
+  const exportClip = () => {
+    if (!activeCamera) return;
+    const { id, name, location } = activeCamera;
+    const clip = { camera: { id, name, location }, in: formatTime(inPoint), out: formatTime(outPoint), lengthSeconds: Math.round(outPoint - inPoint) };
+    download(new Blob([JSON.stringify(clip, null, 2)], { type: "application/json" }), `${id}_clip_${fileStamp(new Date())}.json`);
+    setLastAction(`Clip-Daten ${formatTime(outPoint - inPoint)} gespeichert`);
+    toast.success("Clip-Daten als JSON gespeichert");
+  };
+
+  // No dependency list: the handler always sees the current camera, view and markers.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (isAddOpen) return;
+      const key = event.key.toLowerCase();
+      if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && (key === "s" || key === "e")) {
+        event.preventDefault();
+        if (event.repeat) return;
+        if (key === "s") void captureSnapshot();
+        else exportClip();
+        return;
+      }
+      const typing = event.target instanceof HTMLElement && event.target.closest("input:not([type=range]), textarea");
+      if (typing || event.ctrlKey || event.metaKey || event.altKey) return;
+      if (event.key === "/") {
+        event.preventDefault();
+        searchRef.current?.focus();
+      }
+      if (key === "w") updatePtz("y", -3);
+      if (key === "s") updatePtz("y", 3);
+      if (key === "a") updatePtz("x", -3);
+      if (key === "d") updatePtz("x", 3);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  });
 
   const togglePlayback = () => {
     setIsPlaying((playing) => !playing);
@@ -353,7 +437,6 @@ function Home() {
           <div className="connection-state"><span className="live-indicator" />SYSTEM NOMINAL</div>
           <div className="topbar-divider" />
           <div className="operator-block"><span>OPERATOR</span><strong>PK</strong></div>
-          <button type="button" className="topbar-icon" aria-label="Einstellungen" title="Einstellungen" onClick={() => toast.info("Einstellungen sind für die nächste Version vorgemerkt") }><Settings2 size={17} /></button>
         </div>
       </header>
 
@@ -370,7 +453,7 @@ function Home() {
           <div className="camera-tools">
             <label className="search-field">
               <Search size={14} />
-              <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Kamera suchen" aria-label="Kamera suchen" />
+              <input ref={searchRef} value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Kamera suchen" aria-label="Kamera suchen" />
               <kbd>/</kbd>
             </label>
             <div className="filter-row">
@@ -419,7 +502,6 @@ function Home() {
             </div>
             <div className="stage-actions">
               <div className="timestamp-block"><span>LOCAL TIME</span><strong>{clock.toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" })}</strong><small>{clock.toLocaleDateString("de-DE", { day: "2-digit", month: "short", year: "numeric" }).toUpperCase()}</small></div>
-              <MiniButton label="Weitere Optionen" onClick={() => toast.info("Weitere Kameraaktionen folgen im Archiv-Modul")}><MoreHorizontal size={17} /></MiniButton>
               <MiniButton label="Vollbild" onClick={() => document.documentElement.requestFullscreen?.()}><Maximize2 size={16} /></MiniButton>
             </div>
           </div>
@@ -452,17 +534,17 @@ function Home() {
         <aside className="control-rack">
           <div className="rack-header"><div><SectionLabel icon={SlidersHorizontal}>OPERATOR RACK</SectionLabel><div className="rack-title">Camera control</div></div><span className="rack-code">PTZ–{activeCamera?.id.slice(-2)}</span></div>
 
-          <section className="rack-section ptz-section"><div className="rack-section-heading"><span>PTZ ORIENTATION</span><span className="mono-value">X {ptz.x > 0 ? "+" : ""}{ptz.x}° · Y {ptz.y > 0 ? "+" : ""}{ptz.y}°</span></div><div className="ptz-pad"><div className="ptz-ring" /><button type="button" className="ptz-control ptz-up" onClick={() => updatePtz("y", -3)} aria-label="Tilt nach oben"><ArrowUp size={17} /></button><button type="button" className="ptz-control ptz-right" onClick={() => updatePtz("x", 3)} aria-label="Pan nach rechts"><ArrowRight size={17} /></button><button type="button" className="ptz-control ptz-down" onClick={() => updatePtz("y", 3)} aria-label="Tilt nach unten"><ArrowDown size={17} /></button><button type="button" className="ptz-control ptz-left" onClick={() => updatePtz("x", -3)} aria-label="Pan nach links"><ArrowLeft size={17} /></button><button type="button" className="ptz-center" onClick={resetCamera} aria-label="Position zurücksetzen"><Crosshair size={16} /></button></div><div className="ptz-key-hint"><span><Move size={12} /> Drag to aim</span><kbd>W A S D</kbd></div></section>
+          <section className="rack-section ptz-section"><div className="rack-section-heading"><span>PTZ ORIENTATION</span><span className="mono-value">X {ptz.x > 0 ? "+" : ""}{ptz.x}° · Y {ptz.y > 0 ? "+" : ""}{ptz.y}°</span></div><div className="ptz-pad"><div className="ptz-ring" /><button type="button" className="ptz-control ptz-up" onClick={() => updatePtz("y", -3)} aria-label="Tilt nach oben"><ArrowUp size={17} /></button><button type="button" className="ptz-control ptz-right" onClick={() => updatePtz("x", 3)} aria-label="Pan nach rechts"><ArrowRight size={17} /></button><button type="button" className="ptz-control ptz-down" onClick={() => updatePtz("y", 3)} aria-label="Tilt nach unten"><ArrowDown size={17} /></button><button type="button" className="ptz-control ptz-left" onClick={() => updatePtz("x", -3)} aria-label="Pan nach links"><ArrowLeft size={17} /></button><button type="button" className="ptz-center" onClick={resetCamera} aria-label="Position zurücksetzen"><Crosshair size={16} /></button></div><div className="ptz-key-hint"><span><Move size={12} /> Aim with keys</span><kbd>W A S D</kbd></div></section>
 
           <section className="rack-section zoom-section"><div className="rack-section-heading"><span>OPTICAL ZOOM</span><strong className="zoom-value">{ptz.zoom.toFixed(1)}×</strong></div><div className="zoom-control"><MiniButton label="Zoom out" onClick={() => updatePtz("zoom", -0.5)} disabled={ptz.zoom <= 1}><ZoomOut size={15} /></MiniButton><input type="range" min="1" max="4" step="0.5" value={ptz.zoom} onChange={(event) => setPtz((current) => ({ ...current, zoom: Number(event.target.value) }))} aria-label="Zoomstufe" /><MiniButton label="Zoom in" onClick={() => updatePtz("zoom", 0.5)} disabled={ptz.zoom >= 4}><ZoomIn size={15} /></MiniButton></div><div className="zoom-scale"><span>1×</span><span>2×</span><span>3×</span><span>4×</span></div></section>
 
           <section className="rack-section record-section"><div className="rack-section-heading"><span>STREAM STATE</span><span className={`state-badge ${isRecording ? "state-badge-live" : ""}`}><span />{isRecording ? "RECORDING" : "STANDBY"}</span></div><div className="record-controls"><button type="button" className={`record-toggle ${isRecording ? "record-toggle-active" : ""}`} onClick={() => { setIsRecording((recording) => !recording); setLastAction(isRecording ? "Aufnahme gestoppt" : "Aufnahme gestartet"); }}><span className="record-toggle-dot" />{isRecording ? "Stop recording" : "Start recording"}</button><span className="record-duration">00:24:18</span></div></section>
 
-          <section className="rack-section clip-section"><div className="rack-section-heading"><span>CLIP EDITOR</span><button type="button" className="text-action" onClick={() => { setInPoint(0); setOutPoint(duration); toast.info("Clip-Markierungen zurückgesetzt"); }}>RESET</button></div><div className="clip-range"><div className="clip-range-fill" style={{ left: `${(inPoint / duration) * 100}%`, right: `${100 - (outPoint / duration) * 100}%` }} /><span className="clip-handle clip-handle-left" style={{ left: `${(inPoint / duration) * 100}%` }} /><span className="clip-handle clip-handle-right" style={{ left: `${(outPoint / duration) * 100}%` }} /><input type="range" min="0" max={duration - 1} value={inPoint} onChange={(event) => setInPoint(Math.min(Number(event.target.value), outPoint - 1))} aria-label="Clip Anfang" /><input type="range" min="1" max={duration} value={outPoint} onChange={(event) => setOutPoint(Math.max(Number(event.target.value), inPoint + 1))} aria-label="Clip Ende" /></div><div className="clip-times"><div><span>IN</span><strong>{formatTime(inPoint)}</strong></div><div className="clip-duration"><span>DURATION</span><strong>{formatTime(clipLength)}</strong></div><div className="clip-time-out"><span>OUT</span><strong>{formatTime(outPoint)}</strong></div></div><button type="button" className="export-button" onClick={() => { setLastAction(`Clip ${formatTime(clipLength)} exportbereit`); toast.success("Clip für Export vorbereitet"); }}><Download size={14} /> Export clip <span>⌘ E</span></button></section>
+          <section className="rack-section clip-section"><div className="rack-section-heading"><span>CLIP EDITOR</span><button type="button" className="text-action" onClick={() => { setInPoint(0); setOutPoint(duration); toast.info("Clip-Markierungen zurückgesetzt"); }}>RESET</button></div><div className="clip-range"><div className="clip-range-fill" style={{ left: `${(inPoint / duration) * 100}%`, right: `${100 - (outPoint / duration) * 100}%` }} /><span className="clip-handle clip-handle-left" style={{ left: `${(inPoint / duration) * 100}%` }} /><span className="clip-handle clip-handle-right" style={{ left: `${(outPoint / duration) * 100}%` }} /><input type="range" min="0" max={duration - 1} value={inPoint} onChange={(event) => setInPoint(Math.min(Number(event.target.value), outPoint - 1))} aria-label="Clip Anfang" /><input type="range" min="1" max={duration} value={outPoint} onChange={(event) => setOutPoint(Math.max(Number(event.target.value), inPoint + 1))} aria-label="Clip Ende" /></div><div className="clip-times"><div><span>IN</span><strong>{formatTime(inPoint)}</strong></div><div className="clip-duration"><span>DURATION</span><strong>{formatTime(clipLength)}</strong></div><div className="clip-time-out"><span>OUT</span><strong>{formatTime(outPoint)}</strong></div></div><button type="button" className="export-button" onClick={exportClip}><Download size={14} /> Export clip data <span>{MOD_KEY} E</span></button></section>
 
           <section className="rack-section details-section"><div className="rack-section-heading"><span>CAMERA DETAILS</span><button type="button" className="text-action" onClick={() => { setNewName(activeCamera?.name ?? ""); setNewLocation(activeCamera?.location ?? ""); setIsEditOpen((open) => !open); }}>EDIT</button></div>{isEditOpen ? <div className="edit-fields"><input value={newName} onChange={(event) => setNewName(event.target.value)} aria-label="Kameraname" placeholder="Kameraname" /><input value={newLocation} onChange={(event) => setNewLocation(event.target.value)} aria-label="Standort" placeholder="Standort" /><button type="button" onClick={saveCameraEdit}><Check size={13} /> Save changes</button></div> : <div className="detail-grid"><div><span>CAMERA ID</span><strong>{activeCamera?.id.toUpperCase()}</strong></div><div><span>RESOLUTION</span><strong>{activeCamera?.resolution}</strong></div><div><span>LATENCY</span><strong>84 ms</strong></div><div><span>STORAGE</span><strong>7 DAYS</strong></div></div>}</section>
 
-          <div className="rack-bottom-actions"><button type="button" onClick={captureSnapshot}><Camera size={15} /><span>Screenshot</span><kbd>⌘ S</kbd></button><button type="button" onClick={() => toast.info("Kamera ist bereits mit dem Leitstellenarchiv verknüpft")}><Info size={15} /><span>Feed details</span><ChevronRight size={14} /></button></div>
+          <div className="rack-bottom-actions"><button type="button" onClick={captureSnapshot}><Camera size={15} /><span>Screenshot</span><kbd>{MOD_KEY} S</kbd></button><button type="button" onClick={() => toast.info("Kamera ist bereits mit dem Leitstellenarchiv verknüpft")}><Info size={15} /><span>Feed details</span><ChevronRight size={14} /></button></div>
         </aside>
       </div>
 

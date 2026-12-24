@@ -9,14 +9,16 @@ A simulated CCTV control room in the browser. Pick a camera, aim it, zoom in and
 - Switch between four cameras, search and filter them, and show them as a list or grid
 - Pan, tilt and zoom the active camera up to 4×, then reset it to its home position
 - Play, pause and scrub the review timeline
-- Set in and out points for a clip
+- Set in and out points for a clip and save them as JSON (Ctrl+E)
+- Save the current view as a PNG (Ctrl+S)
+- Aim with W, A, S and D, press / to jump to the camera search
 - Add your own cameras and rename existing ones; the list is saved in your browser
 
 The interface mixes German and English.
 
 ## What is simulated
 
-Everything on screen is fictional: the scenes are drawings, and signal, storage and latency values are made up. Recording, screenshots and clip export change the display but don't create files. The keyboard shortcuts shown in the interface aren't wired up yet.
+Everything on screen is fictional: the scenes are drawings, and signal, storage and latency values are made up. Recording only changes the display. A clip export contains the camera and the in and out points, not a video.
 
 The faint movement in the picture comes from a sample video that loads from MDN, so it needs an internet connection. Without one, the app still works, just without the movement and with fallback fonts.
 
